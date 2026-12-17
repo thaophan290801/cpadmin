@@ -4,25 +4,61 @@
 @media(max-width:900px){aside{position:static;width:auto;white-space:nowrap;padding:10px}aside button{display:inline-block;width:auto}aside small,aside strong{display:none}main{margin:0;padding:16px}.stats{grid-template-columns:1fr 1fr;gap:8px}.grid{grid-template-columns:1fr}.card{padding:13px;margin-bottom:6px}}
 @media print{aside,header,h1,.row,form,#msg,.hide{display:none!important}main,section,#paper{margin:0;padding:0;border:0;overflow:visible}body{background:white}.grid{display:block}}
 </style>
-<aside id=nav></aside><main><header><small>CENTRAL PLAZA　 /　 HÀNH CHÍNH</small><span class=pill>Chạy thử · Chỉ lưu trên máy · Dùng dữ liệu giả</span></header><div id=view></div></main><div id=msg role=status></div>
+<aside id=nav></aside><main><header><small>CENTRAL PLAZA　 /　 HÀNH CHÍNH</small><span id=account></span></header><div id=view></div></main><div id=msg role=status></div>
 <script>
-const $=id=>document.getElementById(id),esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;"),fmt=n=>Number(n).toLocaleString('vi-VN'),date=x=>x?x.split('-').reverse().join('/'):'…',iso=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10),today=iso(new Date()),uid=()=>crypto.randomUUID(),key='cpadmin.v1';
-const pages=['Tổng quan','Khách hàng','Hợp đồng','Gửi xe','Thông báo','Kho bản nháp','Lịch công việc','Thùng rác','Dữ liệu','OneDrive'],types=['Thuê mới','Gia hạn văn phòng','Thanh lý trả mặt bằng','Thanh lý tiếp tục thuê (2027+)','Hợp đồng gửi xe','Gia hạn gửi xe','Tăng chỗ','Giảm chỗ','Thanh lý gửi xe'],cars=['Xe máy','Ô tô 12h','Ô tô 24h'],notes=['Nghỉ lễ','Vệ sinh đầu báo cháy','Thử chuông báo cháy và loa PA','Bảo trì máy lạnh'];
-let db=JSON.parse(localStorage.getItem(key)||'null')||[
-{id:'a',k:'c',name:'Công ty Minh An (mẫu)',floor:'06',room:'06.04',contact:'Chị An',email:'an@example.com',status:'Đang thuê'},
-{id:'b',k:'c',name:'Công ty Hải Lam (mẫu)',floor:'12',room:'12.01',contact:'Anh Nam',email:'nam@example.com',status:'Đang thuê'},
-{id:'ex',k:'d',type:0,no:'VP-MAU-01',client:'a',start:today,end:iso(new Date(Date.now()+45*86400000)),area:100,rent:500000,fee:100000,months:3,vat:0,html:'<b>Bản minh họa · VP-MAU-01</b>',title:'Thuê mới · VP-MAU-01'}];
+const $=id=>document.getElementById(id),esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;"),fmt=n=>Number(n).toLocaleString('vi-VN'),date=x=>x?esc(String(x).split('-').reverse().join('/')):'…',iso=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10),today=iso(new Date()),uid=()=>crypto.randomUUID(),key='cpadmin.v1';
+const pages=['Tổng quan','Khách hàng','Hợp đồng','Gửi xe','Thông báo','Kho bản nháp','Lịch công việc','Thùng rác','Dữ liệu','OneDrive','Phân quyền'],types=['Thuê mới','Gia hạn văn phòng','Thanh lý trả mặt bằng','Thanh lý tiếp tục thuê (2027+)','Hợp đồng gửi xe','Gia hạn gửi xe','Tăng chỗ','Giảm chỗ','Thanh lý gửi xe'],cars=['Xe máy','Ô tô 12h','Ô tô 24h'],notes=['Nghỉ lễ','Vệ sinh đầu báo cháy','Thử chuông báo cháy và loa PA','Bảo trì máy lạnh'];
+const url='https://wgdmkbbhvtktlbaorasq.supabase.co',apiKey='sb_publishable_dGNeuXavIqHaQFs29wEiFQ_2ULpMSrX',roles={admin:'Hành chính · Quản trị',reception:'Lễ tân',technical:'Giám sát kỹ thuật'};
+let db=[],token='',role='',expiry,sessionId=0;
+const admin=()=>role==='admin',allowed=n=>!!role&&(admin()||[0,1,4,5,6].includes(n));
+async function api(path,body){
+ const sid=sessionId;
+ let resp=await fetch(url+path,{method:'POST',headers:{apikey:apiKey,'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body),cache:'no-store',redirect:'error'});
+ let out=await resp.json().catch(()=>null);
+ if(sid!==sessionId)throw Error('Phiên đã đóng');
+ if(!resp.ok){if(token&&[401,403].includes(resp.status))lock();
+ throw Error(out?.message==='conflict'?'Hồ sơ đã thay đổi. Hãy tải lại dữ liệu.':path.startsWith('/auth')?'Kiểm tra email, mật khẩu và trạng thái xác nhận.':resp.status===403?'Tài khoản chưa được cấp quyền.':out?.message==='invalid account'?'Cần email nhân viên đã xác nhận.':'Không thể lưu hoặc đọc dữ liệu. Kiểm tra quyền, mã trùng và cấu hình SQL.')}
+ return out
+}
+function rpc(op,arg={}){if(!token)throw Error('Cần đăng nhập');return api('/rest/v1/rpc/cp_app',{op,arg})}
+async function refresh(){const res=await rpc('read');if(!roles[res.role]||role&&role!==res.role){lock();throw Error('Quyền đã thay đổi, đăng nhập lại')}role=res.role;db=res.records;$('account').innerHTML=roles[role]+' '+btn('Tải lại','reloadData()')+btn('Đăng xuất','logout()')}
+async function reloadData(){await refresh();go(page)}
+async function save(o){await rpc('save',o);await refresh()}
+function logout(){if(token)api('/auth/v1/logout?scope=local',{}).catch(()=>{});lock()}
+function lock(){
+ clearTimeout(expiry);sessionId++;token='';role='';db=[];draft=null;filesLocal=[];rootHandle=null;scanId++;page=-1;
+ $('nav').innerHTML='<strong>◩　CP Admin</strong><small>CENTRAL PLAZA</small>';$('account').textContent='Nội bộ';
+ $('view').innerHTML='<section style="max-width:430px;margin:10vh auto;padding:32px"><small>CENTRAL PLAZA　 /　 CP ADMIN</small><h1>Đăng nhập</h1><form id=login><label>Email công ty<input name=email type=email required autocomplete=username></label><br><label>Mật khẩu<input name=password type=password required autocomplete=current-password></label><br><button id=submitLogin class=primary style="width:100%">Đăng nhập</button></form><p id=loginInfo role=status>Chỉ tài khoản được cấp quyền mới có thể truy cập.</p></section>';
+ $('login').onsubmit=async e=>{e.preventDefault();const form=e.target;$('submitLogin').disabled=true;try{
+ if(!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(url))throw Error('Chờ cấu hình Project URL.');
+ let res=await api('/auth/v1/token?grant_type=password',Object.fromEntries(new FormData(form)));token=res.access_token;form.reset();await refresh();expiry=setTimeout(logout,res.expires_in*1000);go(0)
+ }catch(err){lock();$('loginInfo').textContent=err.message}}
+}
+window.addEventListener('unhandledrejection',e=>say(e.reason?.message||'Lỗi kết nối'));
+window.addEventListener('pagehide',lock);
+function cleanHtml(html){let t=document.createElement('template');t.innerHTML=String(html);function walk(node){if(node.nodeType===3)return esc(node.textContent);let tag=node.localName,inner=Array.from(node.childNodes,walk).join('');if(tag==='br')return '<br>';return ['p','b','strong','i','em','div','ol','ul','li','small','h2'].includes(tag)?'<'+tag+'>'+inner+'</'+tag+'>':inner}return walk(t.content)}
+async function members(){const users=await rpc('members');if(!admin()||page!==10)return;
+ put('<section><h2>Phân quyền nhân viên</h2><p>Tạo và xác nhận tài khoản trong Supabase trước khi phân quyền.</p><form id=f>'+field('email','Email nhân viên','','email',true)+sel('role','Quyền',[['technical','Giám sát kỹ thuật'],['reception','Lễ tân'],['remove','Thu hồi quyền']])+'<br><button class=primary>Cập nhật</button></form></section>'+table(['Email','Vai trò'],users.map(u=>[esc(u.email),roles[u.role]])));
+ $('f').onsubmit=async e=>{e.preventDefault();await rpc('assign',data());await members();say('Đã cập nhật quyền')}
+}
+async function importList(input){
+ const file=input.files[0];if(!file||!admin())return;input.value='';
+ const rows=JSON.parse(await file.text()),seen=new Set(),existing=new Set(db.filter(a=>a.k==='c'&&a.code).map(a=>a.code.trim().toLowerCase()));let updates=0;
+ for(const a of rows){const key=a.code?.trim().toLowerCase();if(!key||!a.name?.trim()||seen.has(key))throw Error('Thiếu tên hoặc trùng mã khách hàng');seen.add(key);if(existing.has(key))updates++}
+ if(!confirm('Nhập '+rows.length+' hồ sơ vào Supabase? Thêm '+(rows.length-updates)+', cập nhật '+updates+' theo mã. Giữ email và trạng thái hiện có.'))return;
+ let n=await rpc('import',rows);await refresh();go(1);say('Đã nhập '+n+' hồ sơ')
+}
 let page=0,timer;
 function say(t){$('msg').textContent=t;clearTimeout(timer);timer=setTimeout(()=>$('msg').textContent='',3500)}
-function save(o){let next=[o,...db.filter(x=>x.id!==o.id)];localStorage.setItem(key,JSON.stringify(next));db=next}
-const list=k=>db.filter(x=>!x.deleted&&x.k===k),get=id=>db.find(x=>x.id===id)||{},nameOf=id=>esc(get(id).name),btn=(s,a,c='')=>'<button type=button class="'+c+'" onclick="'+esc(a)+'">'+esc(s)+'</button>',field=(k,l,v='',t='text',req=false)=>'<label>'+esc(l)+'<input name="'+k+'" type="'+t+'" value="'+esc(v)+'" '+(req?'required ':'')+(t==='number'?'min=0 step=any':'')+'></label>',sel=(k,l,a,v)=>'<label>'+l+'<select name="'+k+'">'+a.map(i=>{let [x,s]=Array.isArray(i)?i:[i,i];return '<option value="'+esc(x)+'" '+(x==v?'selected':'')+'>'+esc(s)+'</option>'}).join('')+'</select></label>',table=(h,r)=>'<section><table><thead><tr>'+h.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+r.map(a=>'<tr>'+a.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+(!r.length?'<p>Chưa có dữ liệu.</p>':'')+'</section>',data=()=>Object.fromEntries(new FormData($('f'))),put=h=>$('view').innerHTML='<h1>'+pages[page]+'</h1>'+h,del=id=>btn('Xóa',"trash('"+id+"')",'danger');
-function trash(id){if(!get(id).deleted&&get(id).k==='c'&&list('d').some(x=>x.client===id))return say('Khách còn hồ sơ liên kết');save({...get(id),deleted:!get(id).deleted});go(page)}
-function go(n){page=n;$('nav').innerHTML='<strong>◩　CP Admin</strong><small>CENTRAL PLAZA</small>'+pages.map((s,i)=>btn(s,'go('+i+')',i===n?'on':'')).join('');window.scrollTo(0,0);
-if(n===0){let d=list('d').filter(x=>x.end>=today&&[0,1,4,5].includes(x.type)).sort((a,b)=>a.end.localeCompare(b.end));put('<div class=stats>'+[['Khách đang thuê',list('c').filter(x=>x.status==='Đang thuê').length],['Hồ sơ hợp đồng',list('d').length],['Hết hạn ≤ 90 ngày',d.filter(x=>(Date.parse(x.end)-Date.parse(today))/86400000<=90).length],['Thông báo đã lưu',list('m').length]].map(([s,v])=>'<div class=card><small>'+s+'</small><b>'+v+'</b></div>').join('')+'</div><div class=row>'+btn('＋ Tạo hợp đồng','go(2)','primary')+btn('Soạn thông báo','go(4)')+btn('Thêm khách hàng','go(1);customer()')+'</div><h2>Lịch hết hạn theo bản nháp</h2>'+table(['Khách hàng','Số HĐ','Hết hạn','Còn lại',''],d.map(x=>[nameOf(x.client),esc(x.no),date(x.end),Math.round((Date.parse(x.end)-Date.parse(today))/86400000)+' ngày',btn('Xem',"show('"+x.id+"')")])))}
-if(n===1)customers();if(n===2||n===3)contract(n===2?0:4);if(n===4)mail();if(n===5)archive();if(n===6)calendar();if(n===7)put(table(['Hồ sơ',''],db.filter(x=>x.deleted).map(x=>[esc(x.name||x.title),btn('Khôi phục',"trash('"+x.id+"')")])));if(n===8)backup();if(n===9)folderPage()}
-function customers(){put('<div class=row>'+btn('＋ Thêm khách hàng','customer()','primary')+'</div><input placeholder="Tìm tên, tầng, email…" oninput="filterRows(this.value)"><br>'+table(['Khách hàng','Phòng','Email','Trạng thái',''],list('c').map(x=>[esc(x.name),esc(x.room),esc(x.email),esc(x.status),btn('Sửa',"customer('"+x.id+"')")+btn('Hồ sơ',"archive('"+x.id+"')")+del(x.id)])))}
+
+const list=k=>db.filter(x=>!x.deleted&&x.k===k),get=id=>db.find(x=>x.id===id)||{},nameOf=id=>esc(get(id).name),btn=(s,a,c='')=>'<button type=button class="'+c+'" onclick="'+esc(a)+'">'+esc(s)+'</button>',field=(k,l,v='',t='text',req=false)=>'<label>'+esc(l)+'<input name="'+k+'" type="'+t+'" value="'+esc(v)+'" '+(req?'required ':'')+(t==='number'?'min=0 step=any':'')+'></label>',sel=(k,l,a,v)=>'<label>'+l+'<select name="'+k+'">'+a.map(i=>{let [x,s]=Array.isArray(i)?i:[i,i];return '<option value="'+esc(x)+'" '+(x==v?'selected':'')+'>'+esc(s)+'</option>'}).join('')+'</select></label>',table=(h,r)=>'<section><table><thead><tr>'+h.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+r.map(a=>'<tr>'+a.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+(!r.length?'<p>Chưa có dữ liệu.</p>':'')+'</section>',data=()=>Object.fromEntries(new FormData($('f'))),put=h=>$('view').innerHTML='<h1>'+pages[page]+'</h1>'+h,del=id=>!admin()?"":btn('Xóa',"trash('"+id+"')",'danger');
+async function trash(id){if(!get(id).deleted&&get(id).k==='c'&&list('d').some(x=>x.client===id))return say('Khách còn hồ sơ liên kết');await save({...get(id),deleted:!get(id).deleted});go(page)}
+function go(n){if(!allowed(n))return say('Bạn không có quyền truy cập');page=n;$('nav').innerHTML='<strong>◩　CP Admin</strong><small>CENTRAL PLAZA</small>'+pages.map((s,i)=>allowed(i)?btn(s,'go('+i+')',i===n?'on':''):'').join('');window.scrollTo(0,0);
+if(n===0&&!admin()){put('<section><h2>'+roles[role]+'</h2><p>'+list('c').length+' khách hàng</p>'+btn('Danh bạ','go(1)')+btn('Soạn thông báo','go(4)','primary')+btn('Lịch công việc','go(6)')+'</section>');return}if(n===0){let d=list('d').filter(x=>x.end>=today&&[0,1,4,5].includes(x.type)).sort((a,b)=>a.end.localeCompare(b.end));put('<div class=stats>'+[['Khách đang thuê',list('c').filter(x=>x.status==='Đang thuê').length],['Hồ sơ hợp đồng',list('d').length],['Hết hạn ≤ 90 ngày',d.filter(x=>(Date.parse(x.end)-Date.parse(today))/86400000<=90).length],['Thông báo đã lưu',list('m').length]].map(([s,v])=>'<div class=card><small>'+s+'</small><b>'+v+'</b></div>').join('')+'</div><div class=row>'+btn('＋ Tạo hợp đồng','go(2)','primary')+btn('Soạn thông báo','go(4)')+btn('Thêm khách hàng','go(1);customer()')+'</div><h2>Lịch hết hạn theo bản nháp</h2>'+table(['Khách hàng','Số HĐ','Hết hạn','Còn lại',''],d.map(x=>[nameOf(x.client),esc(x.no),date(x.end),Math.round((Date.parse(x.end)-Date.parse(today))/86400000)+' ngày',btn('Xem',"show('"+x.id+"')")])))}
+if(n===1)customers();if(n===2||n===3)contract(n===2?0:4);if(n===4)mail();if(n===5)archive();if(n===6)calendar();if(n===7)put(table(['Hồ sơ',''],db.filter(x=>x.deleted).map(x=>[esc(x.name||x.title),btn('Khôi phục',"trash('"+x.id+"')")])));if(n===8)backup();if(n===9)folderPage();if(n===10)members()}
+function customers(){put('<div class=row><b>'+list('c').length+' khách hàng</b>'+(role!=='technical'?btn('＋ Thêm khách hàng','customer()','primary'):'')+(admin()?'<label>Nhập danh sách KhachHang (.json)<input type=file accept=".json" onchange="importList(this)"></label>':'')+'</div><input placeholder="Tìm mã, tên, tầng, email…" oninput="filterRows(this.value)"><br>'+table(['Mã','Khách hàng','Phòng','Điện thoại','Email','Trạng thái',''],list('c').map(x=>[esc(x.code),esc(x.name),esc(x.room),esc(x.phone),esc(x.email),esc(x.status),(role!=='technical'?btn('Sửa',"customer('"+x.id+"')"):'')+(admin()?btn('Hồ sơ',"archive('"+x.id+"')")+del(x.id):'')])) )}
 function filterRows(v){const norm=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replaceAll('đ','d');document.querySelectorAll('tbody tr').forEach(r=>r.hidden=!norm(r.innerText||r.textContent).includes(norm(v)))}
-function customer(id){let o=get(id);put('<section><form id=f><div class=grid>'+Object.entries({name:'Tên khách hàng *',en:'Tên tiếng Anh',tax:'Mã số thuế',address:'Địa chỉ',rep:'Người đại diện',sign:'Người ký',floor:'Tầng',room:'Phòng',contact:'Người liên hệ',phone:'Điện thoại',email:'Email (phân cách bằng dấu ;)',bank:'Tài khoản nhận hoàn cọc'}).map(([k,l])=>field(k,l,o[k],'text',k==='name')).join('')+sel('status','Trạng thái',['Đang thuê','Đã thanh lý','Tiềm năng'],o.status)+'</div><div class=row><button class=primary>Lưu khách hàng</button>'+btn('Quay lại','customers()')+'</div></form></section>');$('f').onsubmit=e=>{e.preventDefault();save({...data(),id:id||uid(),k:'c'});customers()}}
+function customer(id){let o=get(id);put('<section><form id=f><div class=grid>'+Object.entries({code:'Mã khách hàng',addressEn:'Địa chỉ tiếng Anh',license:'GCN tiếng Việt',licenseEn:'GCN tiếng Anh',repEn:'Đại diện tiếng Anh',job:'Chức vụ',jobEn:'Chức vụ tiếng Anh',notes:'Ghi chú',name:'Tên khách hàng *',en:'Tên tiếng Anh',tax:'Mã số thuế',address:'Địa chỉ',rep:'Người đại diện',sign:'Người ký',floor:'Tầng',room:'Phòng',contact:'Người liên hệ',phone:'Điện thoại',email:'Email (phân cách bằng dấu ;)',bank:'Tài khoản nhận hoàn cọc'}).filter(([k])=>admin()||['name','contact','phone','email','floor','room'].includes(k)).map(([k,l])=>field(k,l,o[k],'text',k==='name')).join('')+sel('status','Trạng thái',['Chưa xác nhận','Đang thuê','Đã thanh lý','Tiềm năng'],o.status)+'</div><div class=row><button class=primary>Lưu khách hàng</button>'+btn('Quay lại','customers()')+'</div></form></section>');$('f').onsubmit=async e=>{e.preventDefault();await save({...o,...data(),id:id||uid(),k:'c'});customers()}}
 function contract(t,o={}){if(!list('c').length)return put(btn('Thêm khách hàng trước','go(1);customer()'));let park=t>=4,close=[2,3,8].includes(t),f=(k,l,v='',ty='text')=>field(k,l,o[k]??v,ty,true),num=(k,l,v)=>f(k,l,v,'number'),dt=(k,l,v)=>f(k,l,v,'date');
 put('<section><form id=f><div class=grid>'+sel('type','Nghiệp vụ',types.map((s,i)=>[i,s]).filter(([i])=>(i>=4)===park),t)+sel('client','Khách hàng',list('c').map(x=>[x.id,x.name]),o.client)+f('no','Số văn bản')+dt('signed','Ngày ký',today)+(![0,4].includes(t)?f('ref','Số hợp đồng trước / gốc'):'')+(park?sel('car','Loại xe',cars,o.car)+field('plate','Biển số / vị trí',o.plate):'')+
 (close?dt('end','Ngày chấm dứt')+num('old','Cọc đang giữ',0)+num('deduct','Khấu trừ đã xác nhận',0)+f('account','Tài khoản nhận hoàn cọc',get(o.client||list('c')[0].id).bank)+num('days','Thời hạn hoàn (ngày làm việc)',7):
@@ -36,8 +72,8 @@ if(t<2){check(+x.area>0,'Nhập diện tích');add('Diện tích',x.area+' m²')
 else{let q=+x.qty+(t===6?+x.change:t===7?-x.change:0);check(Number.isInteger(q)&&q>=0&&(![6,7].includes(t)||+x.change>0),'Kiểm tra số chỗ');add('Số chỗ',x.change?x.qty+' → '+q:q);add('Phí tháng',fmt(q*x.rate));add('Cọc',fmt(x.deposit))}}
 return '<small>CP ADMIN · DỰ THẢO NỘI BỘ</small><h2>'+types[t]+' · '+esc(x.no)+'</h2>'+lines.join('')}
 let draft;
-function preview(o){draft=o;$('result').innerHTML='<section><h2 class=hide>'+esc(o.title)+'</h2><div class=row>'+btn('Lưu bản nháp','commit()','primary')+btn('In / PDF','window.print()')+btn('Sao chép nội dung','copyPaper()')+'</div><article id=paper contenteditable="plaintext-only">'+o.html+'</article></section>';$('paper').contentEditable=o.k==='m'?'true':'false';$('paper').onpaste=e=>{e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'))};$('paper').ondrop=e=>e.preventDefault();$('result').scrollIntoView({behavior:'smooth'})}
-function commit(){save({...draft,id:draft.id||uid(),html:$('paper').innerHTML,when:new Date().toLocaleString('vi-VN')});go(5);say('Đã lưu trên máy')}
+function preview(o){draft=o;$('result').innerHTML='<section><h2 class=hide>'+esc(o.title)+'</h2><div class=row>'+btn('Lưu bản nháp','commit()','primary')+btn('In / PDF','window.print()')+btn('Sao chép nội dung','copyPaper()')+'</div><article id=paper contenteditable="plaintext-only">'+cleanHtml(o.html)+'</article></section>';$('paper').contentEditable=o.k==='m'?'true':'false';$('paper').onpaste=e=>{e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'))};$('paper').ondrop=e=>e.preventDefault();$('result').scrollIntoView({behavior:'smooth'})}
+async function commit(){await save({...draft,id:draft.id||uid(),html:$('paper').innerHTML,when:new Date().toLocaleString('vi-VN')});go(5);say('Đã lưu trên Supabase')}
 async function copy(s){try{await navigator.clipboard.writeText(s);say('Đã sao chép')}catch{prompt('Sao chép thủ công',s)}}
 async function copyPaper(){let p=$('paper');try{await navigator.clipboard.write([new ClipboardItem({'text/html':new Blob([p.innerHTML],{type:'text/html'}),'text/plain':new Blob([p.innerText],{type:'text/plain'})})]);say('Đã sao chép có định dạng')}catch{copy(p.innerText)}}
 function archive(id){page=5;put('<input placeholder="Tìm hồ sơ…" oninput="filterRows(this.value)"><br>'+table(['Bản nháp','Khách hàng','Cập nhật',''],db.filter(x=>!x.deleted&&['d','m'].includes(x.k)&&(!id||x.client===id)).map(x=>[esc(x.title),nameOf(x.client),esc(x.when),btn('Mở',"show('"+x.id+"')")+(x.type<2?btn('Gia hạn',"renew('"+x.id+"')"):'')+del(x.id)])))}
@@ -47,8 +83,8 @@ function mail(t=0){let day=field('day','Ngày thực hiện / bắt đầu ngh�
 if(t===0){if(x.day>x.last||x.last>=x.back||x.deadline.slice(0,10)>x.day)return say('Kiểm tra lịch nghỉ và hạn đăng ký');let a=vn(x.day)+(x.day===x.last?'':' – '+vn(x.last)),b=en(x.day)+(x.day===x.last?'':' – '+en(x.last)),[d,h]=x.deadline.split('T');html=pair('Kính gửi Quý Khách hàng,','Dear Valued Tenants,')+'<p>'+pair('Ban Quản lý Central Plaza xin thông báo lịch nghỉ '+esc(x.holiday)+' như sau','Please find below the Central Plaza holiday schedule for '+esc(x.english)+'.')+'</p><ul><li>'+pair('Tòa nhà nghỉ '+a+', hoạt động trở lại '+vn(x.back)+'.','The building will be closed '+b+' and reopen on '+en(x.back)+'.')+'</li><li>'+pair('Bảo vệ trực trong kỳ nghỉ. Liên hệ Bảo vệ '+esc(x.security)+' hoặc Kỹ thuật '+esc(x.tech)+'.','Security will remain on duty. Contact Security at '+esc(x.security)+' or Engineering at '+esc(x.tech)+'.')+'</li><li>'+pair('Vui lòng gửi phiếu đăng ký máy lạnh ngoài giờ trước '+h+' ngày '+date(d)+'.','Please submit your request for after-hours air conditioning by '+h+' on '+en(d)+'.')+'</li></ul>'+pair('Kính chúc Quý khách kỳ nghỉ vui vẻ!','We wish you a happy holiday!')}
 else{if(x.to&&x.from>=x.to)return say('Kiểm tra giờ kết thúc');if(t===3&&!x.client)return say('Chọn một khách hàng');let slot='<b>'+vn(x.day)+(x.second?' và '+vn(x.second):'')+', '+x.from+(x.to?' – '+x.to:'')+'</b>';html='Kính gửi '+esc(t===3?c.contact||c.name:'Quý Khách thuê')+',<p>Ban Quản lý Central Plaza xin thông báo '+(t===1?'lịch vệ sinh đầu báo cháy định kỳ '+slot+'.</p><ol><li>Nhà thầu '+esc(x.vendor)+'</li><li>Thời gian dự kiến '+esc(x.duration)+' phút/văn phòng.</li><li>Vui lòng xem danh sách nhân công đính kèm.</li></ol><p>':t===2?'lịch kiểm tra hệ thống báo cháy và loa PA vào '+slot+'.</p><p>Trong khi kiểm tra, chuông và loa thông báo sẽ phát trên toàn tòa nhà. Đây là hoạt động kiểm tra định kỳ.':'lịch bảo dưỡng, vệ sinh máy lạnh tại văn phòng '+esc(c.name)+' phòng '+esc(c.room)+' vào '+slot+'. Vui lòng phản hồi email để xác nhận lịch.')+'</p>Trân trọng cảm ơn sự phối hợp của Quý khách.'}
 let emails=[...new Set(list('c').filter(a=>a.status==='Đang thuê'&&(!x.client||x.client===a.id)).flatMap(a=>(a.email||'').toLowerCase().split(/[;,\s]+/)).filter(Boolean))];$('address').innerHTML='<label>Danh sách người nhận · Ưu tiên BCC<input id=addr value="'+esc(emails.join('; '))+'"></label><div class=row>'+['To','CC','BCC'].map(k=>btn('Sao chép '+k,"copy($('addr').value)")).join('')+btn('Sao chép tiêu đề','copy(draft.title)')+'</div>'+ (t===1?'Nhớ đính kèm danh sách nhân công trong Outlook.':'');preview({...x,k:'m',title,html})}}
-function calendar(){put('<section><form id=f><div class=grid>'+field('title','Công việc','','text',true)+field('day','Ngày',today,'date',true)+'</div><br><button class=primary>Thêm lịch</button></form></section>'+table(['Ngày','Công việc',''],list('e').sort((a,b)=>a.day.localeCompare(b.day)).map(x=>[date(x.day),esc(x.title),del(x.id)])));$('f').onsubmit=e=>{e.preventDefault();save({...data(),k:'e',id:uid()});calendar()}}
-function backup(){put('<section><h2>Dữ liệu trình duyệt</h2><p>Chỉ dùng thông tin giả. Mỗi trình duyệt có kho riêng. Xóa dữ liệu trình duyệt có thể làm mất bản nháp.</p>'+btn('Xuất danh bạ CSV','csv()')+' '+btn('Tải bản sao JSON','download(JSON.stringify(db), "CP-demo.json")')+'</section>')}
+function calendar(){put('<section><form id=f><div class=grid>'+field('title','Công việc','','text',true)+field('day','Ngày',today,'date',true)+'</div><br><button class=primary>Thêm lịch</button></form></section>'+table(['Ngày','Công việc',''],list('e').sort((a,b)=>a.day.localeCompare(b.day)).map(x=>[date(x.day),esc(x.title),del(x.id)])));$('f').onsubmit=async e=>{e.preventDefault();await save({...data(),k:'e',id:uid()});calendar()}}
+function backup(){put('<section><h2>Danh bạ Supabase</h2>'+btn('Xuất danh bạ CSV','csv()')+'</section>')}
 function download(v,n){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([v]));a.download=n;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
 function csv(){download('\uFEFF'+[['Tên','Phòng','Liên hệ','Email'],...list('c').map(x=>[x.name,x.room,x.contact,x.email])].map(row=>row.map(v=>'"'+String(v||'').replace(/^\s*[=+@-]/,"'$&").replaceAll('"','""')+'"').join(',')).join('\r\n'),'Danh-ba.csv')}
 const folderName='1. CONTRACT OF CENTRAL PLAZA';
@@ -64,15 +100,15 @@ return new Promise((resolve,reject)=>{
  tx.oncomplete=()=>resolve(r.result);tx.onabort=()=>reject(tx.error);
  }catch(e){reject(e)}finally{db.close()}}
 })}
-const readyFolder=rememberFolder('get').then(h=>{if(h&&h.name===folderName&&!rootHandle){rootHandle=h;notice='Đã nhớ thư mục · Nhấn Kết nối lại để đọc danh sách.'}}).catch(()=>{});
+const readyFolder=()=>rememberFolder('get').then(h=>{if(h&&h.name===folderName&&!rootHandle){rootHandle=h;notice='Đã nhớ thư mục · Nhấn Kết nối lại để đọc danh sách.'}}).catch(()=>{});
 async function folderPage(){
- await readyFolder;if(page!==9)return;
+ if(!admin())return;if(!rootHandle)await readyFolder();if(page!==9||!admin())return;
  put('<section><h2>'+folderName+'</h2><small>OneDrive công ty　/　CENTRAL PLAZA</small><p>Chọn đúng thư mục trên máy. Chỉ đọc, không tải tài liệu lên mạng. Với tệp chỉ có trên đám mây, OneDrive có thể cần tải về khi mở.</p><div class=row>'+
  (window.showDirectoryPicker?btn('Chọn thư mục','chooseFolder()','primary'):'Vui lòng mở trang bằng Edge hoặc Chrome trên máy tính qua HTTPS.')+
  (rootHandle?btn(filesLocal.length?'Quét lại':'Kết nối lại','scanFolder()')+btn('Quên thư mục','forgetFolder()'):'')+
  '</div><div id=scanStatus role=status></div></section><div class=grid><input id=term placeholder="Tên khách hàng, số hợp đồng hoặc đường dẫn…" oninput="limitRows=80;renderFiles()"><select id=extFilter onchange="limitRows=80;renderFiles()"><option value="">Tất cả định dạng</option><option value="doc">Word</option><option value="pdf">PDF</option><option value="xls">Excel</option></select></div><p id=hits></p><div id=results></div>');renderFiles()
 }
-async function chooseFolder(){
+async function chooseFolder(){if(!admin())return;
  try{const h=await window.showDirectoryPicker({mode:'read',id:'cp-contracts'});
  if(h.name!==folderName)return say('Hãy chọn đúng thư mục '+folderName);
  rootHandle=h;filesLocal=[];notice='Đang kết nối…';await folderPage();
@@ -81,7 +117,7 @@ async function chooseFolder(){
  }catch(e){if(e.name!=='AbortError')say('Không mở được trình chọn thư mục. Thử Edge hoặc Chrome.')}
 }
 async function forgetFolder(){scanId++;rootHandle=null;filesLocal=[];notice='Đã ngắt kết nối trên trang này.';try{await rememberFolder('delete')}catch{notice='Hãy xóa quyền truy cập thư mục trong cài đặt trình duyệt.'}folderPage()}
-async function scanFolder(){
+async function scanFolder(){if(!admin())return;
  const h=rootHandle,id=++scanId;if(!h)return;
  filesLocal=[];skipped=0;notice='Đang đọc danh sách…';renderFiles();
  async function walk(dir,path){
@@ -114,7 +150,7 @@ function renderFiles(){
  $('results').innerHTML=table(['Tài liệu','Thao tác'],rows)+(count>limitRows?btn('Xem thêm','limitRows+=80;renderFiles()'):'')
 }
 function copyLocation(i){let f=filesLocal[i];copy([folderName,...f.path.split('/').filter(Boolean),f.name].join('\\'))}
-async function openLocal(i,view=false){
+async function openLocal(i,view=false){if(!admin())return;
  const f=filesLocal[i];if(!f)return;let w=view?window.open('about:blank','_blank'):null;
  if(w)w.opener=null;
  try{let file=await f.handle.getFile();let url=URL.createObjectURL(view?file.slice(0,file.size,'application/pdf'):file);
@@ -124,5 +160,5 @@ async function openLocal(i,view=false){
 }
 
 
-go(0)
+lock()
 </script></html>

@@ -1,68 +1,68 @@
--- Initial migration for a fresh Supabase project. No customer data.
 begin;
-create schema cp_private;
+create schema if not exists cp_private;
 revoke all on schema cp_private from public;
-create table cp_private.members (
-  user_id uuid primary key references auth.users on delete cascade,
-  position text not null check(position in ('admin','reception','technical'))
-);
-create function cp_private.position_of_user() returns text
-language sql stable security definer set search_path='' as $$
- select position from cp_private.members where user_id=auth.uid()
-$$;
-revoke all on function cp_private.position_of_user() from public;
-grant usage on schema cp_private to authenticated;
-grant execute on function cp_private.position_of_user() to authenticated;
--- Directory contains only contact information shared among staff.
-create table public.cp_directory (
- id uuid primary key default gen_random_uuid(),
- display_name text not null, floor_name text, unit_name text,
- contacts jsonb not null default '[]', active boolean not null default true,
- archived_at timestamptz
-);
-create table public.cp_documents (
- id uuid primary key default gen_random_uuid(),
- customer uuid references public.cp_directory,
- parent_id uuid references public.cp_documents,
- kind text not null, reference text unique, template_version text,
- snapshot jsonb not null, starts_on date, ends_on date,
- archived_at timestamptz, created_at timestamptz default now(),
- check(ends_on >= starts_on)
-);
-create table public.cp_deposits (
- id uuid primary key default gen_random_uuid(),
- document_id uuid not null references public.cp_documents,
- direction text not null check(direction in ('collect','refund')),
- amount_vnd numeric(18,0) not null check(amount_vnd>0),
- due_on date, paid_on date
-);
-create table public.cp_notices (
- id uuid primary key default gen_random_uuid(),
- owner_id uuid not null default auth.uid() references auth.users,
- subject text not null, body text not null, scheduled_on date,
- archived_at timestamptz
-);
-do $$
-declare t text;
+create table if not exists cp_private.members(user_id uuid primary key references auth.users on delete cascade, position text not null check(position in ('admin','reception','technical')));
+create table if not exists cp_private.app_records(
+ id uuid primary key, kind text not null check(kind in ('c','d','e','m')), payload jsonb not null,
+ rev integer not null default 1, updated_at timestamptz not null default now());
+create unique index if not exists cp_customer_code on cp_private.app_records(lower(trim(payload->>'code'))) where kind='c' and nullif(trim(payload->>'code'),'') is not null;
+revoke all on cp_private.members, cp_private.app_records from public,anon,authenticated;
+alter table cp_private.members enable row level security;
+alter table cp_private.app_records enable row level security;
+create or replace function public.cp_app(op text, arg jsonb default '{}'::jsonb)
+returns jsonb language plpgsql security definer set search_path='' as $fn$
+declare
+ r text; item jsonb; oldrow cp_private.app_records%rowtype; target uuid; typ text; result jsonb; cnt int:=0;
+ shared text[]:=array['name','room','floor','email','status','phone','contact'];
+ fields text[]:=array['code','name','en','tax','address','addressEn','license','licenseEn','rep','repEn','sign','job','jobEn','phone','notes'];
 begin
- foreach t in array array['cp_directory','cp_documents','cp_deposits','cp_notices'] loop
- execute format('alter table public.%I enable row level security',t);
- execute format('revoke all on public.%I from public,anon,authenticated',t);
- execute format('grant select,insert,update on public.%I to authenticated',t);
- execute format('create policy admin_access on public.%I for all to authenticated using (cp_private.position_of_user() = ''admin'') with check (cp_private.position_of_user() = ''admin'')',t);
- end loop;
-end $$;
-create policy contacts_read on public.cp_directory for select to authenticated
- using(cp_private.position_of_user() is not null);
-create policy reception_write on public.cp_directory for all to authenticated
- using(cp_private.position_of_user()='reception') with check(cp_private.position_of_user()='reception');
-create policy notices_read on public.cp_notices for select to authenticated
- using(cp_private.position_of_user() is not null);
-create policy notices_own on public.cp_notices for all to authenticated
- using(cp_private.position_of_user() is not null and owner_id=auth.uid())
- with check(cp_private.position_of_user() is not null and owner_id=auth.uid());
-insert into storage.buckets(id,name,public) values ('cp-documents','cp-documents',false);
-create policy cp_private_documents on storage.objects for all to authenticated
- using(bucket_id='cp-documents' and cp_private.position_of_user()='admin')
- with check(bucket_id='cp-documents' and cp_private.position_of_user()='admin');
+ select m.position into r from cp_private.members m join auth.users u on m.user_id=u.id
+ where m.user_id=auth.uid() and u.email_confirmed_at is not null and u.deleted_at is null and (u.banned_until is null or u.banned_until<now());
+ if r is null then raise exception 'not_authorized' using errcode='42501'; end if;
+ if op='read' then
+ select coalesce(jsonb_agg(
+ (case when kind='c' and r<>'admin' then (select coalesce(jsonb_object_agg(key,value),'{}'::jsonb) from jsonb_each(payload) where key=any(shared)) else payload end)
+ || jsonb_build_object('id',id,'k',kind,'rev',rev) order by updated_at desc,id),'[]'::jsonb)
+ into result from cp_private.app_records where r='admin' or (kind in ('c','m','e') and coalesce(payload->>'deleted','false')='false');
+ return jsonb_build_object('role',r,'records',result);
+ elsif op='save' then
+ target:=(arg->>'id')::uuid;typ:=arg->>'k';
+ select * into oldrow from cp_private.app_records where id=target for update;
+ if found then
+ if oldrow.kind<>typ or oldrow.rev is distinct from (arg->>'rev')::int then raise exception 'conflict'; end if;
+ elsif arg ? 'rev' then raise exception 'conflict'; end if;
+ item:=arg - array['id','rev','k'];
+ if r<>'admin' then
+ if typ='d' or (typ='c' and r<>'reception') or coalesce(oldrow.payload->>'deleted','false')<>'false' or item ? 'deleted' then raise exception 'denied'; end if;
+ if typ='c' then
+ select coalesce(oldrow.payload,'{}'::jsonb)||coalesce(jsonb_object_agg(key,value),'{}'::jsonb) into item from jsonb_each(item) where key=any(shared) and jsonb_typeof(value)='string';
+ end if;
+ end if;
+ if typ='c' and nullif(trim(item->>'name'),'') is null then raise exception 'missing name'; end if;
+ if oldrow.id is null then insert into cp_private.app_records(id,kind,payload) values(target,typ,item);
+ else update cp_private.app_records set payload=item,rev=rev+1,updated_at=now() where id=target; end if;
+ return 'true'::jsonb;
+ elsif op='import' and r='admin' then
+ if jsonb_array_length(arg)>5000 then raise exception 'too many';end if;
+ for item in select value from jsonb_array_elements(arg) loop
+ select jsonb_object_agg(key, to_jsonb(trim(value#>>'{}'))) into item from jsonb_each(item) where key=any(fields) and jsonb_typeof(value)='string' and trim(value#>>'{}')<>'';
+ if item->>'code' is null or item->>'name' is null then raise exception 'missing code/name'; end if;
+ update cp_private.app_records set payload=payload||item,rev=rev+1,updated_at=now() where kind='c' and lower(trim(payload->>'code'))=lower(item->>'code');
+ if not found then insert into cp_private.app_records(id,kind,payload) values(gen_random_uuid(),'c',item||jsonb_build_object('status','Chưa xác nhận'));end if;
+ cnt:=cnt+1;
+ end loop;return to_jsonb(cnt);
+ elsif op='members' and r='admin' then
+ select coalesce(jsonb_agg(jsonb_build_object('email',u.email,'role',m.position)),'[]'::jsonb) into result from cp_private.members m join auth.users u on u.id=m.user_id;return result;
+ elsif op='assign' and r='admin' then
+ select id into target from auth.users where lower(email)=lower(trim(arg->>'email')) and email_confirmed_at is not null and deleted_at is null;
+ if target is null or target=auth.uid() or exists(select 1 from cp_private.members where user_id=target and position='admin') then raise exception 'invalid account';end if;
+ if arg->>'role'='remove' then delete from cp_private.members where user_id=target;
+ elsif arg->>'role' in ('reception','technical') then insert into cp_private.members values(target,arg->>'role') on conflict(user_id) do update set position=excluded.position;
+ else raise exception 'invalid role';end if; return 'true'::jsonb;
+ end if;
+ raise exception 'denied';
+end;
+$fn$;
+revoke all on function public.cp_app(text,jsonb) from public,anon;
+grant execute on function public.cp_app(text,jsonb) to authenticated;
 commit;
