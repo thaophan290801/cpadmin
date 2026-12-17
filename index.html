@@ -81,11 +81,36 @@ function profile(id){
 
 function filterRows(v){const norm=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replaceAll('đ','d');document.querySelectorAll('tbody tr').forEach(r=>r.hidden=!norm(r.innerText||r.textContent).includes(norm(v)))}
 function customer(id){let o=get(id);put('<section><form id=f><div class=grid>'+Object.entries({code:'Mã khách hàng',addressEn:'Địa chỉ tiếng Anh',license:'GCN tiếng Việt',licenseEn:'GCN tiếng Anh',repEn:'Đại diện tiếng Anh',job:'Chức vụ',jobEn:'Chức vụ tiếng Anh',notes:'Ghi chú',name:'Tên khách hàng *',en:'Tên tiếng Anh',tax:'Mã số thuế',address:'Địa chỉ',rep:'Người đại diện',sign:'Người ký',floor:'Tầng',room:'Phòng',contact:'Người liên hệ',phone:'Điện thoại',email:'Email (phân cách bằng dấu ;)',bank:'Tài khoản nhận hoàn cọc'}).filter(([k])=>admin()||['name','contact','phone','email','floor','room'].includes(k)).map(([k,l])=>field(k,l,o[k],'text',k==='name')).join('')+sel('status','Trạng thái',['Chưa xác nhận','Đang thuê','Đã thanh lý','Tiềm năng'],o.status)+'</div><div class=row><button class=primary>Lưu khách hàng</button>'+btn('Quay lại','customers()')+'</div></form></section>');$('f').onsubmit=async e=>{e.preventDefault();await save({...o,...data(),id:id||uid(),k:'c'});customers()}}
+const byCustomer=new Intl.Collator('vi',{sensitivity:'accent',numeric:true,ignorePunctuation:true});
+function customerKey(value){return String(value??'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replaceAll('đ','d').replace(/\s+/g,' ').trim()}
+function contractChoices(q=''){
+ const terms=customerKey(q).split(' ');
+ return list('c').filter(x=>{let key=customerKey([x.name,x.code,x.en,x.tax].join(' '));return terms.every(t=>key.includes(t))}).sort((a,b)=>byCustomer.compare(a.name.trim(),b.name.trim())||byCustomer.compare(a.code||'',b.code||''))
+}
+function displayCustomer(x){return x.name+(x.code?' · '+x.code:'')+(x.tax?' · MST '+x.tax:'')}
+function contractPicker(id){
+ const all=contractChoices();
+ return '<div><label for="findClient">Tìm khách hàng</label><input type=search autocomplete=off id=findClient placeholder="Tên, mã khách hàng hoặc MST…" oninput="filterClients(this.value)" onkeydown="if(event.key===&quot;Enter&quot;){event.preventDefault();document.getElementById(&quot;clientSelect&quot;).focus()}"><small id=clientCount role=status>'+all.length+' khách hàng · A–Z</small><div id=clientMatches></div><label for=clientSelect>Khách hàng đã chọn</label><select required id=clientSelect name=client><option value="">Chọn khách hàng…</option>'+all.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===id?'selected':'')+'>'+esc(displayCustomer(x))+'</option>').join('')+'</select></div>'
+}
+function filterClients(q){
+ const menu=$('clientSelect'),before=menu.value,found=contractChoices(q);
+ menu.replaceChildren(new Option(found.length?'Chọn khách hàng…':'Không có kết quả',''));
+ for(const x of found)menu.add(new Option(displayCustomer(x),x.id));
+ menu.value=found.some(x=>x.id===before)?before:'';
+ $('clientCount').textContent=found.length+' khách hàng · A–Z';
+ $('clientMatches').replaceChildren();
+ if(menu.value!==before)menu.onchange();if(customerKey(q))for(const x of found.slice(0,5)){
+ const b=document.createElement('button');b.type='button';b.style.cssText='display:block;width:100%;text-align:left;font-size:13px;margin-top:3px;white-space:normal';b.textContent=displayCustomer(x);
+ b.onclick=()=>{menu.value=x.id;menu.dispatchEvent(new Event('change',{bubbles:true}));menu.focus()};$('clientMatches').append(b)}
+ 
+}
+
+
 function contract(t,o={}){if(!list('c').length)return put(btn('Thêm khách hàng trước','go(1);customer()'));let park=t>=4,close=[2,3,8].includes(t),f=(k,l,v='',ty='text')=>field(k,l,o[k]??v,ty,true),num=(k,l,v)=>f(k,l,v,'number'),dt=(k,l,v)=>f(k,l,v,'date');
-put('<section><form id=f><div class=grid>'+sel('type','Nghiệp vụ',types.map((s,i)=>[i,s]).filter(([i])=>(i>=4)===park),t)+sel('client','Khách hàng',list('c').map(x=>[x.id,x.name]),o.client)+f('no','Số văn bản')+dt('signed','Ngày ký',today)+(![0,4].includes(t)?f('ref','Số hợp đồng trước / gốc'):'')+(park?sel('car','Loại xe',cars,o.car)+field('plate','Biển số / vị trí',o.plate):'')+
-(close?dt('end','Ngày chấm dứt')+num('old','Cọc đang giữ',0)+num('deduct','Khấu trừ đã xác nhận',0)+f('account','Tài khoản nhận hoàn cọc',get(o.client||list('c')[0].id).bank)+num('days','Thời hạn hoàn (ngày làm việc)',7):
+put('<section><form id=f><div class=grid>'+sel('type','Nghiệp vụ',types.map((s,i)=>[i,s]).filter(([i])=>(i>=4)===park),t)+contractPicker(o.client)+f('no','Số văn bản')+dt('signed','Ngày ký',today)+(![0,4].includes(t)?f('ref','Số hợp đồng trước / gốc'):'')+(park?sel('car','Loại xe',cars,o.car)+field('plate','Biển số / vị trí',o.plate):'')+
+(close?dt('end','Ngày chấm dứt')+num('old','Cọc đang giữ',0)+num('deduct','Khấu trừ đã xác nhận',0)+f('account','Tài khoản nhận hoàn cọc',get(o.client).bank)+num('days','Thời hạn hoàn (ngày làm việc)',7):
 dt('start','Ngày bắt đầu / hiệu lực')+dt('end','Ngày kết thúc')+(t===0?dt('handover','Ngày bàn giao / tính phí dịch vụ')+dt('fit','Fit-out từ')+dt('until','Fit-out đến')+dt('billing','Bắt đầu tính tiền thuê'):'')+(park?num('qty','Số chỗ hiện tại',1)+([6,7].includes(t)?num('change','Số chỗ điều chỉnh',1):'')+num('rate','Đơn giá / tháng',0)+num('deposit','Tiền cọc',0):num('area','Diện tích (m²)',100)+num('rent','Đơn giá thuê / m²',0)+num('fee','Phí dịch vụ / m²',0)+num('months','Số tháng cọc',3)+num('vat','VAT áp dụng cho cọc (%)',0)+field('override','Cọc mới nhập tay (nếu có)',o.override,'number')))+'</div><div class=row><button class=primary>Xem dự thảo</button><small>Phiếu đối chiếu dữ liệu · Chưa phải hợp đồng để ký</small></div></form></section><div id=result></div>');
-let form=$('f');form.elements.type.onchange=e=>contract(+e.target.value,{client:data().client});form.oninput=()=>{$('result').innerHTML=''};form.elements.client.onchange=()=>{if(close)form.elements.account.value=get(data().client).bank||''};form.onsubmit=e=>{e.preventDefault();let x=data();try{let html=summary(x);preview({...x,type:t,title:types[t]+' · '+x.no,k:'d',html})}catch(e){say(e.message)}}}
+let form=$('f');form.elements.type.onchange=e=>contract(+e.target.value,{client:data().client});form.oninput=()=>{$('result').innerHTML=''};form.elements.client.onchange=()=>{$('clientMatches').replaceChildren();$('result').innerHTML='';if(close)form.elements.account.value=get(data().client).bank||''};form.onsubmit=e=>{e.preventDefault();let x=data();try{let html=summary(x);preview({...x,type:t,title:types[t]+' · '+x.no,k:'d',html})}catch(e){say(e.message)}}}
 function summary(x){let t=+x.type,c=get(x.client),lines=[],add=(k,v)=>lines.push('<p><b>'+k+'</b>　'+esc(v)+'</p>'),check=(p,m)=>{if(!p)throw Error(m)};
 check(!list('d').some(d=>d.no.trim().toLowerCase()===x.no.trim().toLowerCase()),'Số văn bản đã tồn tại');add('Khách hàng',c.name+' · '+(c.room||''));add('Ngày ký',date(x.signed));if(x.ref)add('Hợp đồng liên quan',x.ref);if(x.car)add('Gửi xe',x.car+' '+x.plate);
 if([2,3,8].includes(t)){check(+x.old>=+x.deduct,'Khấu trừ vượt tiền cọc');check(t!==3||x.signed>='2027-01-01','Mẫu này dành cho năm 2027 trở đi');add('Chấm dứt',date(x.end));if(t===2)add('Trả mặt bằng','Cần xác nhận tình trạng và ngày bàn giao');add('Cọc đang giữ',fmt(x.old));add('Khấu trừ',fmt(x.deduct));add('Hoàn trả',fmt(x.old-x.deduct)+' VNĐ · '+x.account+' · '+x.days+' ngày làm việc từ ngày ký')}
